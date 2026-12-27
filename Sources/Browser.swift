@@ -21,6 +21,8 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     @Published var current = UUID()
     @Published var address = ""
     @Published var status = ""
+    @Published var screen = 0
+    @Published var notice: String?
     @Published var links: [Link] = [] {
         didSet {
             let safe = links.filter { $0.hidden != true }.prefix(200).map { Link(url: $0.url, page: $0.page) }
@@ -92,11 +94,7 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     func open(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespaces)
         var url = URL(string: t.contains("://") ? t : "https://" + t)
-        if t.contains(" ") || !t.contains(".") {
-            var c = URLComponents(string: "https://duckduckgo.com/")!
-            c.queryItems = [URLQueryItem(name: "q", value: t)]
-            url = c.url
-        }
+        if t.contains(" ") || !t.contains(".") { url = searchURL(t) }
         if let url { web.load(URLRequest(url: url)) }
     }
 
@@ -104,7 +102,7 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         url.pathExtension.range(of: extPattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    private func capture(_ url: URL, from w: WKWebView, page: String?) {
+    private func capture(_ url: URL, from w: WKWebView, page: String?, tapped: Bool = false) {
         let hidden = tabs.first { $0.web === w }?.incognito
         Task {
             let host = url.host ?? ""
@@ -115,7 +113,11 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
             }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
             let ua = (try? await w.evaluateJavaScript("navigator.userAgent")) as? String
             links.removeAll { $0.url == url.absoluteString }
-            links.insert(Link(url: url.absoluteString, page: page, cookie: cookie, agent: ua, hidden: hidden), at: 0)
+            let link = Link(url: url.absoluteString, page: page, cookie: cookie, agent: ua, hidden: hidden)
+            links.insert(link, at: 0)
+            guard tapped, UserDefaults.standard.bool(forKey: "autoSend") else { return }
+            do { try await sendToPS4(link); notice = "Отправлено на PS4" }
+            catch { notice = "Не отправлено: \(error.localizedDescription)" }
         }
     }
 
@@ -134,7 +136,7 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         let attachment = http?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
         if let url = response.response.url, url.scheme?.hasPrefix("http") == true,
            attachment || !response.canShowMIMEType || isFile(url) {
-            capture(url, from: w, page: w.url?.absoluteString)
+            capture(url, from: w, page: w.url?.absoluteString, tapped: true)
             return .cancel
         }
         return .allow
@@ -149,6 +151,16 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if action.navigationType == .linkActivated { w.load(action.request) }
         return nil
+    }
+
+    // вход на страницу PS4DM: пустой логин и код с телевизора, только для адреса приставки
+    func webView(_ w: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        let saved = PS4.normalize(UserDefaults.standard.string(forKey: "address") ?? "")
+        guard challenge.previousFailureCount == 0, saved == "\(space.host):\(space.port)",
+              let code = UserDefaults.standard.string(forKey: "code") else { return (.performDefaultHandling, nil) }
+        return (.useCredential, URLCredential(user: "", password: code, persistence: .forSession))
     }
 
     // MARK: блокировщик

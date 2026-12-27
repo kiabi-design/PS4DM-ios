@@ -3,19 +3,27 @@ import SwiftUI
 @main struct PS4DMApp: App {
     @StateObject private var browser = Browser()
     @StateObject private var monitor = Monitor()
+    @AppStorage("theme") private var theme = ""
     var body: some Scene {
         WindowGroup {
-            TabView {
-                BrowserView().tabItem { Label("Браузер", systemImage: "globe") }
-                LinksView().tabItem { Label("Ссылки", systemImage: "link") }.badge(browser.links.count)
+            TabView(selection: $browser.screen) {
+                BrowserView().tabItem { Label("Браузер", systemImage: "globe") }.tag(0)
+                LinksView().tabItem { Label("Ссылки", systemImage: "link") }.badge(browser.links.count).tag(1)
                 DownloadsView().tabItem { Label("Загрузки", systemImage: "arrow.down.circle") }
-                    .badge(monitor.items.filter(\.trouble).count)
-                SettingsView().tabItem { Label("PS4", systemImage: "gamecontroller") }
-                MoreView().tabItem { Label("Ещё", systemImage: "ellipsis") }
+                    .badge(monitor.items.filter(\.trouble).count).tag(2)
+                SettingsView().tabItem { Label("PS4", systemImage: "gamecontroller") }.tag(3)
+                MoreView().tabItem { Label("Ещё", systemImage: "ellipsis") }.tag(4)
             }
             .environmentObject(browser)
             .environmentObject(monitor)
             .task { await monitor.run() }
+            .onAppear {
+                if (UserDefaults.standard.string(forKey: "address") ?? "").isEmpty { browser.screen = 3 }
+            }
+            .onOpenURL { browser.receive($0) }
+            .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
+            .alert(browser.notice ?? "", isPresented: Binding(get: { browser.notice != nil },
+                                                             set: { if !$0 { browser.notice = nil } })) {}
         }
     }
 }

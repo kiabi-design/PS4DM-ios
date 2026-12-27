@@ -45,6 +45,7 @@ struct MoreView: View {
                     Text(b.status)
                 }
                 Section("Данные") {
+                    NavigationLink("Настройки и резервная копия") { ExtrasView() }
                     NavigationLink("Избранное") {
                         List {
                             ForEach(b.favorites, id: \.self) { Text($0) }
