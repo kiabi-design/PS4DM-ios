@@ -14,6 +14,7 @@ struct LinksView: View {
     @AppStorage("connections") private var connections = 0
     @State private var password = ""
     @State private var manual = ""
+    @State private var sha = ""
     @State private var message: String?
 
     var body: some View {
@@ -28,6 +29,10 @@ struct LinksView: View {
                         Toggle("Удалить архив после", isOn: $deleteArchive)
                     }
                     Toggle("Через TorBox", isOn: $torbox)
+                    if !torbox {
+                        TextField("SHA-256 (необязательно)", text: $sha)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
                 }
                 Section("Ссылки") {
                     TextField("Вставить ссылку вручную", text: $manual)
@@ -53,6 +58,7 @@ struct LinksView: View {
         var body: [String: Any] = [torbox ? "link" : "url": link.url, "dir": dir]
         if connections > 0 { body["connections"] = connections }
         if !torbox {
+            if !sha.isEmpty { body["sha256"] = sha }
             if let v = link.page { body["referer"] = v }
             if let v = link.agent { body["agent"] = v }
             if let v = link.cookie, !v.isEmpty, v.utf8.count < 4000 { body["cookie"] = v }
@@ -67,63 +73,6 @@ struct LinksView: View {
                 try await console.call(torbox ? "/api/torbox" : "/api/downloads", method: "POST", body: body)
                 message = "Отправлено на PS4"
             } catch { message = error.localizedDescription }
-        }
-    }
-}
-
-struct DownloadsView: View {
-    @State private var items: [[String: Any]] = []
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let error { Text(error).foregroundStyle(.red) }
-                ForEach(items.indices, id: \.self) { i in row(items[i]) }
-            }
-            .navigationTitle("Загрузки")
-            .task {
-                while !Task.isCancelled {
-                    await load()
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                }
-            }
-        }
-    }
-
-    private func row(_ d: [String: Any]) -> some View {
-        let id = d["id"] as? Int ?? 0
-        let state = d["state"] as? String ?? ""
-        let done = (d["done"] as? NSNumber)?.doubleValue ?? 0
-        let size = (d["size"] as? NSNumber)?.doubleValue ?? 0
-        let speed = (d["speed"] as? NSNumber)?.int64Value ?? 0
-        let why = d["error"] as? String ?? ""
-        return VStack(alignment: .leading) {
-            Text(d["name"] as? String ?? "Загрузка \(id)")
-            if size > 0 { ProgressView(value: min(done / size, 1)) }
-            Text("\(state), \(ByteCountFormatter.string(fromByteCount: speed, countStyle: .file))/с \(why)")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .swipeActions {
-            // отмена незавершённой загрузки удаляет скачанное на PS4
-            Button(state == "done" ? "Убрать" : "Удалить с файлами", role: .destructive) { act("/api/downloads/\(id)", "DELETE") }
-            if state == "running" { Button("Пауза") { act("/api/downloads/\(id)/pause") } }
-            if state == "paused" { Button("Продолжить") { act("/api/downloads/\(id)/resume") } }
-            if state == "failed" { Button("Повторить") { act("/api/downloads/\(id)/retry") } }
-        }
-    }
-
-    private func load() async {
-        do {
-            items = try await console.call("/api/state")["downloads"] as? [[String: Any]] ?? []
-            error = nil
-        } catch { self.error = error.localizedDescription }
-    }
-
-    private func act(_ path: String, _ method: String = "POST") {
-        Task {
-            do { try await console.call(path, method: method, body: method == "POST" ? [:] : nil); await load() }
-            catch { self.error = error.localizedDescription }
         }
     }
 }

@@ -2,16 +2,20 @@ import SwiftUI
 
 @main struct PS4DMApp: App {
     @StateObject private var browser = Browser()
+    @StateObject private var monitor = Monitor()
     var body: some Scene {
         WindowGroup {
             TabView {
                 BrowserView().tabItem { Label("Браузер", systemImage: "globe") }
                 LinksView().tabItem { Label("Ссылки", systemImage: "link") }.badge(browser.links.count)
                 DownloadsView().tabItem { Label("Загрузки", systemImage: "arrow.down.circle") }
+                    .badge(monitor.items.filter(\.trouble).count)
                 SettingsView().tabItem { Label("PS4", systemImage: "gamecontroller") }
                 MoreView().tabItem { Label("Ещё", systemImage: "ellipsis") }
             }
             .environmentObject(browser)
+            .environmentObject(monitor)
+            .task { await monitor.run() }
         }
     }
 }
