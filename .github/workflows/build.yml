@@ -1,0 +1,17 @@
+name: Build IPA
+on: [push, workflow_dispatch]
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen
+      - run: |
+          set -o pipefail
+          xcodebuild -project PS4DM.xcodeproj -scheme PS4DM -configuration Release \
+            -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/PS4DM.app Payload/
+          zip -qr PS4DM-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: PS4DM-unsigned, path: PS4DM-unsigned.ipa }
