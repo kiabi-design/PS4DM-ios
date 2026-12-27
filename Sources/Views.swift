@@ -85,6 +85,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Image("Logo").resizable().frame(width: 96, height: 96).clipShape(RoundedRectangle(cornerRadius: 21))
+                    .frame(maxWidth: .infinity).listRowBackground(Color.clear)
                 TextField("Адрес PS4, например 192.168.1.80", text: $address).keyboardType(.numbersAndPunctuation)
                 TextField("Код с телевизора", text: $code).keyboardType(.numberPad)
                 Button("Найти PS4") {

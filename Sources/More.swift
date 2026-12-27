@@ -62,7 +62,7 @@ struct MoreView: View {
 
     private func row(_ j: [String: Any]) -> some View {
         let name = j["name"] as? String ?? "TorBox"
-        let state = j["state"] as? String ?? ""
+        let state = stateRu(j["state"] as? String ?? "")
         let why = j["error"] as? String ?? ""
         return Text("\(name): \(state) \(why)")
     }

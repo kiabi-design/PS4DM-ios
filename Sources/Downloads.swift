@@ -82,6 +82,7 @@ struct Item: Identifiable {
     func explain(_ item: Item) -> String {
         var text = item.error
         for (from, to) in table { text = text.replacingOccurrences(of: from, with: to) }
+        text = errorRu(text)
         if item.folderProblem { return "Не хватает места или нет записи в папку. " + text }
         if item.passError != 0 { return "Нужен пароль или он неверный. " + text }
         return text
@@ -204,7 +205,7 @@ struct DownloadsView: View {
 
     private func detail(_ i: Item) -> String {
         let speed = i.state == "running" ? ByteCountFormatter.string(fromByteCount: i.speed, countStyle: .file) + "/с" : ""
-        return [i.state, speed, m.explain(i)].filter { !$0.isEmpty }.joined(separator: ", ")
+        return [stateRu(i.state), speed, m.explain(i)].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     @ViewBuilder private func buttons(_ i: Item) -> some View {
