@@ -9,22 +9,14 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: PS4DM
-        CFBundleShortVersionString: "1.1"
         UILaunchScreen: {}
         CFBundleDevelopmentRegion: ru
         CFBundleLocalizations: [ru]
         CFBundleURLTypes: [{ CFBundleURLSchemes: [ps4dm] }]
         CFBundleDocumentTypes: [{ CFBundleTypeName: Text, CFBundleTypeRole: Viewer, LSItemContentTypes: [public.plain-text] }]
-        NSLocalNetworkUsageDescription: Поиск PS4 и отправка загрузок в домашней сети.
-        NSCameraUsageDescription: Камера нужна, только если сайт её запросит и вы разрешите.
-        NSMicrophoneUsageDescription: Микрофон нужен, только если сайт его запросит и вы разрешите.
-        NSLocationWhenInUseUsageDescription: Геопозиция нужна, только если сайт её запросит и вы разрешите.
-        NSFaceIDUsageDescription: Чтобы показать сохранённые пароли.
-        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         UIBackgroundModes: [fetch]
-        BGTaskSchedulerPermittedIdentifiers: [local.ps4dm.watch]
-        UIApplicationShortcutItems:
-          - { UIApplicationShortcutItemType: paste, UIApplicationShortcutItemTitle: Вставить и открыть, UIApplicationShortcutItemIconSymbolName: doc.on.clipboard }
-          - { UIApplicationShortcutItemType: history, UIApplicationShortcutItemTitle: Ссылки, UIApplicationShortcutItemIconSymbolName: link }
+        BGTaskSchedulerPermittedIdentifiers: [local.ps4dm.app.refresh]
+        NSLocalNetworkUsageDescription: Поиск PS4 и отправка загрузок в домашней сети.
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
     settings:
       base: { PRODUCT_BUNDLE_IDENTIFIER: local.ps4dm.app, SWIFT_VERSION: "5.9", ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon }
