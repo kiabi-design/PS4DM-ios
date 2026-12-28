@@ -1,152 +1,89 @@
 import SwiftUI
-import UIKit
-
-/// Быстрые действия с иконки приложения.
-@MainActor enum Inbox {
-    static var shortcut: String?
-}
-
-extension Notification.Name {
-    static let quickAction = Notification.Name("quickAction")
-}
-
-final class AppDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions
-                     options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        CrashReports.shared.start()
-        return true
-    }
-
-    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
-                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        if let item = options.shortcutItem { Inbox.shortcut = item.type }
-        let c = UISceneConfiguration(name: nil, sessionRole: session.role)
-        c.delegateClass = SceneDelegate.self
-        return c
-    }
-}
-
-final class SceneDelegate: NSObject, UIWindowSceneDelegate {
-    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
-                     completionHandler: @escaping (Bool) -> Void) {
-        Inbox.shortcut = shortcutItem.type
-        NotificationCenter.default.post(name: .quickAction, object: nil)
-        completionHandler(true)
-    }
-}
 
 @main struct PS4DMApp: App {
-    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var browser = Browser()
-    @ObservedObject private var monitor = Monitor.shared
-    @ObservedObject private var library = Library.shared
-    @AppStorage("theme") private var theme = "system"
+    @StateObject private var monitor = Monitor.shared
     @Environment(\.scenePhase) private var phase
-    @State private var started = false
-
+    @AppStorage("theme") private var theme = ""
     var body: some Scene {
         WindowGroup {
             TabView(selection: $browser.screen) {
                 BrowserView().tabItem { Label("Браузер", systemImage: "globe") }.tag(0)
-                LinksView().tabItem { Label("Ссылки", systemImage: "link") }.badge(library.links.count).tag(1)
-                DownloadsView().tabItem { Label("Загрузки", systemImage: "arrow.down.circle") }.badge(monitor.trouble).tag(2)
-                SettingsView().tabItem { Label("Настройки", systemImage: "gearshape") }.tag(3)
+                LinksView().tabItem { Label("Ссылки", systemImage: "link") }.badge(browser.links.count).tag(1)
+                DownloadsView().tabItem { Label("Загрузки", systemImage: "arrow.down.circle") }
+                    .badge(monitor.items.filter(\.trouble).count).tag(2)
+                SettingsView().tabItem { Label("PS4", systemImage: "gamecontroller") }.tag(3)
+                MoreView().tabItem { Label("Ещё", systemImage: "ellipsis") }.tag(4)
             }
             .environmentObject(browser)
             .environmentObject(monitor)
             .task { await monitor.run() }
-            .task { await Adblock.shared.start() }
-            .onAppear(perform: start)
-            .onOpenURL(perform: receive)
-            .onReceive(NotificationCenter.default.publisher(for: .openDownloads)) { _ in browser.screen = 2 }
-            .onReceive(NotificationCenter.default.publisher(for: .quickAction)) { _ in quickAction() }
+            .onAppear {
+                if (UserDefaults.standard.string(forKey: "address") ?? "").isEmpty { browser.screen = 3 }
+            }
+            .onOpenURL { browser.receive($0) }
+            .onChange(of: phase) { new in
+                if new == .background { monitor.enterBackground() }
+                if new == .active { monitor.leaveBackground() }
+            }
             .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
+            .alert(browser.notice ?? "", isPresented: Binding(get: { browser.notice != nil },
+                                                             set: { if !$0 { browser.notice = nil } })) {}
         }
-        .onChange(of: phase) { p in
-            if p == .active {
-                monitor.active = true
-                monitor.follow()
-                checkClipboard()
-            } else if p == .background {
-                browser.saveTabs()
-                monitor.enteredBackground()
-            }
-        }
-        .backgroundTask(.appRefresh(Monitor.taskID)) {
-            await Monitor.shared.backgroundCheck()
+        .backgroundTask(.appRefresh(Monitor.refreshID)) {
+            await Monitor.shared.scheduleRefresh()
+            await Monitor.shared.refresh()
         }
     }
+}
 
-    private func start() {
-        if started { return }
-        started = true
-        Task {
-            // окну нужно появиться, прежде чем открывать что-то поверх
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            quickAction()
-            if !PS4.isLinked { Sender.shared.showSetup { Sender.shared.showOptions() } }
-            CrashReports.shared.offer()
-            showWhatsNew(onlyOnce: true)
-        }
+struct BrowserView: View {
+    @EnvironmentObject var b: Browser
+
+    private func title(_ t: BTab) -> String {
+        let mark = t.id == b.current ? "✓ " : ""
+        let kind = t.incognito ? "Инкогнито: " : ""
+        return mark + kind + (t.web.title ?? "Вкладка")
     }
 
-    private func quickAction() {
-        guard let action = Inbox.shortcut else { return }
-        Inbox.shortcut = nil
-        if action == "paste" {
-            if let text = UIPasteboard.general.string { browser.screen = 0; browser.open(text) }
-            else { toast("Буфер обмена пуст") }
-        } else if action == "history" {
-            browser.screen = 1
-        }
-    }
-
-    /// ps4dm://add?url=... или текстовый файл со ссылками. Сами на PS4 не отправляются.
-    private func receive(_ url: URL) {
-        var text = ""
-        if url.isFileURL {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        } else {
-            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            text = items.filter { $0.name == "url" }.compactMap(\.value).joined(separator: "\n")
-        }
-        let urls = linksIn(text)
-        if urls.isEmpty { toast("Ссылок не найдено"); return }
-        if urls.count == 1 {
-            library.add(urls)
-            browser.openShared(urls[0])
-            return
-        }
-        ask("Найдено ссылок: \(urls.count)", urls.prefix(5).joined(separator: "\n"), [
-            Choice(title: "Добавить все в ссылки") { _ in
-                library.add(urls)
-                browser.screen = 1
-                toast("Добавлено ссылок: \(urls.count)")
-            },
-            Choice(title: "Открыть все во вкладках") { _ in
-                for u in urls.prefix(20) { browser.newTab(url: u) }
-                browser.screen = 0
-            },
-            Choice(title: "Отмена", style: .cancel)
-        ])
-    }
-
-    /// Если в другом приложении скопировали ссылку, предложить открыть. Без кнопки буфер не читается.
-    private func checkClipboard() {
-        let d = UserDefaults.standard
-        guard d.object(forKey: "clipboard_detect") as? Bool ?? true else { return }
-        let count = UIPasteboard.general.changeCount
-        if count == d.integer(forKey: "clipCount") { return }
-        d.set(count, forKey: "clipCount")
-        UIPasteboard.general.detectPatterns(for: [.probableWebURL]) { result in
-            guard case .success(let found) = result, found.contains(.probableWebURL) else { return }
-            Task { @MainActor in
-                toast("В буфере обмена есть ссылка", action: "Открыть") {
-                    if let u = linksIn(UIPasteboard.general.string ?? "").first { browser.openShared(u) }
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField("Адрес или поиск", text: $b.address)
+                .textFieldStyle(.roundedBorder).keyboardType(.webSearch)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .onSubmit { b.open(b.address) }
+                .padding(8)
+                // при нажатии выделяем весь адрес, чтобы сразу печатать новый запрос
+                .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+                    guard let field = note.object as? UITextField, field.placeholder == "Адрес или поиск" else { return }
+                    field.clearButtonMode = .whileEditing
+                    DispatchQueue.main.async { field.selectAll(nil) }
                 }
+            WebView(web: b.web).id(b.current)
+            HStack {
+                Button { b.web.goBack() } label: { Image(systemName: "chevron.left") }
+                Spacer()
+                Button { b.web.goForward() } label: { Image(systemName: "chevron.right") }
+                Spacer()
+                Button {
+                    if let u = b.web.url?.absoluteString, !b.favorites.contains(u) { b.favorites.append(u) }
+                } label: { Image(systemName: "star") }
+                Spacer()
+                Menu {
+                    ForEach(b.favorites, id: \.self) { f in Button(f) { b.open(f) } }
+                } label: { Image(systemName: "book") }
+                Spacer()
+                Menu {
+                    ForEach(b.tabs) { t in Button(title(t)) { b.select(t.id) } }
+                    Divider()
+                    Button("Новая вкладка") { b.newTab() }
+                    Button("Вкладка инкогнито") { b.newTab(incognito: true) }
+                    Button("Закрыть вкладку", role: .destructive) { b.closeTab() }
+                    Toggle("Версия для ПК", isOn: $b.desktop)
+                    Button("Обновить") { b.web.reload() }
+                } label: { Label("\(b.tabs.count)", systemImage: "square.on.square") }
             }
+            .padding(.horizontal, 24).padding(.vertical, 8)
         }
     }
 }
