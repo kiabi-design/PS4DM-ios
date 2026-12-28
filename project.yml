@@ -14,6 +14,8 @@ targets:
         CFBundleLocalizations: [ru]
         CFBundleURLTypes: [{ CFBundleURLSchemes: [ps4dm] }]
         CFBundleDocumentTypes: [{ CFBundleTypeName: Text, CFBundleTypeRole: Viewer, LSItemContentTypes: [public.plain-text] }]
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [local.ps4dm.app.refresh]
         NSLocalNetworkUsageDescription: Поиск PS4 и отправка загрузок в домашней сети.
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
     settings:
