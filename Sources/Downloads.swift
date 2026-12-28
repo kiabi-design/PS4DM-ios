@@ -1,4 +1,5 @@
 import SwiftUI
+import BackgroundTasks
 import UserNotifications
 
 private var device: PS4 {
@@ -17,6 +18,8 @@ struct Item: Identifiable {
     var url = ""
     var path = ""
     var progress: Double?
+    var done: Int64 = 0
+    var size: Int64 = 0
     var speed: Int64 = 0
     var passError = 0
     var trouble = false
@@ -31,8 +34,8 @@ struct Item: Identifiable {
 @MainActor final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published var items: [Item] = []
     @Published var error: String?
-    private var known: [String: String] = [:]
-    private var primed = false
+    static let shared = Monitor()
+    private var background = UIBackgroundTaskIdentifier.invalid
     private var table: [(String, String)] = []   // португальский -> английский, из самого PS4DM
     private let center = UNUserNotificationCenter.current()
 
@@ -103,7 +106,9 @@ struct Item: Identifiable {
             i.passError = Int(number(d, "pass_error"))
             i.speed = number(d, "speed")
             let size = number(d, "size")
-            if size > 0 { i.progress = min(Double(number(d, "done")) / Double(size), 1) }
+            i.done = number(d, "done")
+            i.size = size
+            if size > 0 { i.progress = min(Double(i.done) / Double(size), 1) }
             i.trouble = i.state == "failed"
             out.append(i)
         }
@@ -144,21 +149,50 @@ struct Item: Identifiable {
         return out
     }
 
+    /// Уведомляет о новых ошибках и завершённых загрузках. Что уже показано, хранится
+    /// на диске: фоновая проверка может запустить приложение заново.
     private func notifyNew() {
+        let stored = UserDefaults.standard.dictionary(forKey: "seen") as? [String: String]
         var now: [String: String] = [:]
-        for i in items where i.trouble {
-            let said = "\(i.error)|\(i.passError)"
-            now[i.id] = said
-            if primed && known[i.id] != said {
-                let c = UNMutableNotificationContent()
-                c.title = i.name
-                c.body = explain(i)
-                c.sound = .default
-                center.add(UNNotificationRequest(identifier: i.id, content: c, trigger: nil))
-            }
+        for i in items {
+            let key = i.id + (i.url.isEmpty ? i.name : i.url)
+            let finished = i.kind == .download && i.state == "done"
+            let said = i.trouble ? "\(i.state)|\(i.error)|\(i.passError)" : i.state
+            now[key] = said
+            // при самом первом запуске старое не показываем
+            guard let stored, stored[key] != said, i.trouble || finished else { continue }
+            let c = UNMutableNotificationContent()
+            c.title = i.name
+            c.body = finished ? "Загрузка завершена" : explain(i)
+            c.sound = .default
+            center.add(UNNotificationRequest(identifier: key, content: c, trigger: nil))
         }
-        known = now
-        primed = true
+        UserDefaults.standard.set(now, forKey: "seen")
+    }
+
+    // MARK: фон
+    static let refreshID = "local.ps4dm.app.refresh"
+
+    /// Просит iOS разбудить приложение позже. Когда именно, решает система.
+    func scheduleRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshID)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    /// Сразу после сворачивания опрос продолжается ещё около 30 секунд.
+    func enterBackground() {
+        scheduleRefresh()
+        leaveBackground()
+        background = UIApplication.shared.beginBackgroundTask { [weak self] in
+            Task { @MainActor in self?.leaveBackground() }
+        }
+    }
+
+    func leaveBackground() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
     }
 }
 
@@ -204,8 +238,25 @@ struct DownloadsView: View {
     }
 
     private func detail(_ i: Item) -> String {
-        let speed = i.state == "running" ? ByteCountFormatter.string(fromByteCount: i.speed, countStyle: .file) + "/с" : ""
-        return [stateRu(i.state), speed, m.explain(i)].filter { !$0.isEmpty }.joined(separator: ", ")
+        func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+        var parts = [stateRu(i.state)]
+        if let p = i.progress {
+            // вниз, чтобы не показать 100% раньше времени
+            parts.append(String(format: "%.1f%%", (p * 1000).rounded(.down) / 10))
+            parts.append(i.state == "done" ? bytes(i.size) : "\(bytes(i.done)) из \(bytes(i.size))")
+        }
+        if i.state == "running" && i.speed > 0 {
+            parts.append(bytes(i.speed) + "/с")
+            if i.size > i.done {
+                let f = DateComponentsFormatter()
+                f.allowedUnits = [.day, .hour, .minute, .second]
+                f.maximumUnitCount = 2
+                f.unitsStyle = .abbreviated
+                if let left = f.string(from: Double((i.size - i.done) / i.speed)) { parts.append("осталось " + left) }
+            }
+        }
+        parts.append(m.explain(i))
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     @ViewBuilder private func buttons(_ i: Item) -> some View {

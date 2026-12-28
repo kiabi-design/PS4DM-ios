@@ -2,7 +2,8 @@ import SwiftUI
 
 @main struct PS4DMApp: App {
     @StateObject private var browser = Browser()
-    @StateObject private var monitor = Monitor()
+    @StateObject private var monitor = Monitor.shared
+    @Environment(\.scenePhase) private var phase
     @AppStorage("theme") private var theme = ""
     var body: some Scene {
         WindowGroup {
@@ -21,9 +22,17 @@ import SwiftUI
                 if (UserDefaults.standard.string(forKey: "address") ?? "").isEmpty { browser.screen = 3 }
             }
             .onOpenURL { browser.receive($0) }
+            .onChange(of: phase) { new in
+                if new == .background { monitor.enterBackground() }
+                if new == .active { monitor.leaveBackground() }
+            }
             .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
             .alert(browser.notice ?? "", isPresented: Binding(get: { browser.notice != nil },
                                                              set: { if !$0 { browser.notice = nil } })) {}
+        }
+        .backgroundTask(.appRefresh(Monitor.refreshID)) {
+            await Monitor.shared.scheduleRefresh()
+            await Monitor.shared.refresh()
         }
     }
 }
@@ -44,6 +53,12 @@ struct BrowserView: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .onSubmit { b.open(b.address) }
                 .padding(8)
+                // при нажатии выделяем весь адрес, чтобы сразу печатать новый запрос
+                .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+                    guard let field = note.object as? UITextField, field.placeholder == "Адрес или поиск" else { return }
+                    field.clearButtonMode = .whileEditing
+                    DispatchQueue.main.async { field.selectAll(nil) }
+                }
             WebView(web: b.web).id(b.current)
             HStack {
                 Button { b.web.goBack() } label: { Image(systemName: "chevron.left") }
